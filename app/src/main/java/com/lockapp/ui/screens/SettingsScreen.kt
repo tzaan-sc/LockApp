@@ -29,9 +29,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.lockapp.receiver.LockAdminReceiver
 import com.lockapp.ui.auth.BiometricAuthHelper
 import com.lockapp.util.PermissionHelper
@@ -68,10 +71,36 @@ fun SettingsScreen(
     var disableAdminPinInput by remember { mutableStateOf("") }
     var disableAdminPinError by remember { mutableStateOf<String?>(null) }
 
-    // Refresh trạng thái khi quay lại
-    LaunchedEffect(Unit) {
+    val powerManager = remember { context.getSystemService(Context.POWER_SERVICE) as PowerManager }
+    var isIgnoringBatteryOptimizations by remember {
+        mutableStateOf(
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                powerManager.isIgnoringBatteryOptimizations(context.packageName)
+            } else true
+        )
+    }
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun refreshSystemStates() {
         isDeviceAdminActive = PermissionHelper.isDeviceAdminActive(context)
         isUsbDebuggingOn = PermissionHelper.isUsbDebuggingEnabled(context)
+        isIgnoringBatteryOptimizations = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            powerManager.isIgnoringBatteryOptimizations(context.packageName)
+        } else true
+    }
+
+    // Tự động làm mới trạng thái mỗi khi quay lại từ Cài đặt hệ thống
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshSystemStates()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        refreshSystemStates()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     Scaffold(
@@ -249,11 +278,6 @@ fun SettingsScreen(
 
             // === NHÓM 4: PIN & DỊCH VỤ NGẦM ===
             SectionHeader(title = "Tối Ưu Pin & Chạy Ngầm")
-
-            val powerManager = context.getSystemService(Context.POWER_SERVICE) as PowerManager
-            val isIgnoringBatteryOptimizations = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                powerManager.isIgnoringBatteryOptimizations(context.packageName)
-            } else true
 
             SettingsActionItem(
                 icon = Icons.Outlined.BatteryChargingFull,

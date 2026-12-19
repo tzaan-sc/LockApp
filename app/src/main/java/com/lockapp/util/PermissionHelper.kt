@@ -1,6 +1,7 @@
 package com.lockapp.util
 
 import android.accessibilityservice.AccessibilityServiceInfo
+import android.app.Activity
 import android.app.AppOpsManager
 import android.app.admin.DevicePolicyManager
 import android.content.ComponentName
@@ -89,7 +90,10 @@ object PermissionHelper {
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
                 "LockApp cần quyền quản trị thiết bị để ngăn chặn việc gỡ cài đặt khi đang ở chế độ bảo vệ."
             )
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            // DeviceAdminAdd từ chối khởi chạy nếu có FLAG_ACTIVITY_NEW_TASK
+            if (context !is Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
         }
         context.startActivity(intent)
     }

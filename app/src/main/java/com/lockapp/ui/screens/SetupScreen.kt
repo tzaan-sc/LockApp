@@ -20,10 +20,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.lockapp.util.PermissionHelper
 import com.lockapp.util.RepairModeManager
 import com.lockapp.util.SecurityUtils
@@ -53,12 +56,27 @@ fun SetupScreen(
         hasCameraPermission = isGranted
     }
 
-    // Refresh trạng thái khi quay lại app
-    LaunchedEffect(Unit) {
+    val lifecycleOwner = LocalLifecycleOwner.current
+
+    fun refreshPermissions() {
         hasOverlayPermission = PermissionHelper.canDrawOverlays(context)
         hasAccessibilityPermission = PermissionHelper.isAccessibilityServiceEnabled(context)
         hasCameraPermission = PermissionHelper.hasCameraPermission(context)
         hasAdminPermission = PermissionHelper.isDeviceAdminActive(context)
+    }
+
+    // Tự động làm mới trạng thái quyền mỗi khi quay lại từ Cài đặt hệ thống
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                refreshPermissions()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        refreshPermissions()
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
     fun validateAndProceedToPermissions() {
@@ -308,6 +326,13 @@ private fun PermissionCard(
                 ) {
                     Text("Cấp quyền", fontSize = 12.sp)
                 }
+            } else {
+                Text(
+                    text = "Đã cấp",
+                    color = Color(0xFF10B981),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 12.sp
+                )
             }
         }
     }
