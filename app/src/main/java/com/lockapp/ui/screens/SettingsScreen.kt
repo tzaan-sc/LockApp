@@ -540,7 +540,7 @@ fun SettingsScreen(
                     if (isDownloadingUpdate) {
                         Spacer(modifier = Modifier.height(14.dp))
                         LinearProgressIndicator(
-                            progress = downloadProgress / 100f,
+                            progress = { downloadProgress / 100f },
                             modifier = Modifier.fillMaxWidth()
                         )
                         Spacer(modifier = Modifier.height(6.dp))
