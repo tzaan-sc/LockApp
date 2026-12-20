@@ -38,7 +38,11 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.lockapp.receiver.LockAdminReceiver
 import com.lockapp.ui.auth.BiometricAuthHelper
 import com.lockapp.util.PermissionHelper
+import com.lockapp.util.ReleaseInfo
 import com.lockapp.util.RepairModeManager
+import com.lockapp.util.UpdateCheckResult
+import com.lockapp.util.UpdateChecker
+import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -48,6 +52,15 @@ fun SettingsScreen(
     val context = LocalContext.current
     val repairModeManager = remember { RepairModeManager(context) }
     val scrollState = rememberScrollState()
+    val scope = rememberCoroutineScope()
+    val currentVersionName = remember { UpdateChecker.getCurrentVersionName(context) }
+
+    // Trạng thái kiểm tra & tải cập nhật
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableIntStateOf(0) }
+    var updateDialogError by remember { mutableStateOf<String?>(null) }
 
     var isBiometricEnabled by remember { mutableStateOf(repairModeManager.isBiometricEnabled()) }
     var isScramblePinpadEnabled by remember { mutableStateOf(repairModeManager.isScramblePinpadEnabled()) }
@@ -194,8 +207,8 @@ fun SettingsScreen(
 
             if (isCameraEnabled) {
                 val thresholdSubtitle = when (captureThreshold) {
-                    0 -> "Chụp ngay khi vừa chạm mở app (Có thể chụp cả chính chủ)"
-                    1 -> "Sau 1 lần sai PIN (Khuyên dùng - Không chụp oan)"
+                    0 -> "Chụp ngay khi vừa chạm mở app bị khóa (Mặc định)"
+                    1 -> "Sau 1 lần sai PIN (Không chụp oan chính chủ)"
                     2 -> "Sau 2 lần sai PIN (Tránh bấm nhầm 1 lần)"
                     3 -> "Sau 3 lần sai PIN (Kiên nhẫn hơn)"
                     else -> "Sau $captureThreshold lần sai PIN"
@@ -301,6 +314,42 @@ fun SettingsScreen(
             // === NHÓM 5: THÔNG TIN ỨNG DỤNG ===
             SectionHeader(title = "Thông Tin Ứng Dụng")
 
+            SettingsActionItem(
+                icon = Icons.Outlined.SystemUpdate,
+                title = if (isCheckingUpdate) "Đang kiểm tra cập nhật..." else "Kiểm tra cập nhật",
+                subtitle = "Phiên bản hiện tại: v$currentVersionName (GitHub Releases)",
+                onClick = {
+                    if (!isCheckingUpdate) {
+                        isCheckingUpdate = true
+                        updateDialogError = null
+                        scope.launch {
+                            when (val result = UpdateChecker.checkForUpdate(context)) {
+                                is UpdateCheckResult.UpdateAvailable -> {
+                                    availableRelease = result.release
+                                }
+                                is UpdateCheckResult.UpToDate -> {
+                                    Toast.makeText(
+                                        context,
+                                        "Bạn đang dùng phiên bản mới nhất (v${result.currentVersion})",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                                is UpdateCheckResult.Error -> {
+                                    Toast.makeText(
+                                        context,
+                                        result.message,
+                                        Toast.LENGTH_LONG
+                                    ).show()
+                                }
+                            }
+                            isCheckingUpdate = false
+                        }
+                    }
+                }
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
             Card(
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
@@ -317,7 +366,7 @@ fun SettingsScreen(
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        "Phiên bản: 1.0.0 (Native Release)",
+                        "Phiên bản: $currentVersionName (Native Release)",
                         fontSize = 13.sp,
                         color = MaterialTheme.colorScheme.primary
                     )
@@ -462,13 +511,120 @@ fun SettingsScreen(
         )
     }
 
+    // === DIALOG CẬP NHẬT PHIÊN BẢN MỚI ===
+    availableRelease?.let { release ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDownloadingUpdate) {
+                    availableRelease = null
+                    updateDialogError = null
+                }
+            },
+            title = {
+                Text("Có bản cập nhật ${release.tagName}", fontWeight = FontWeight.Bold)
+            },
+            text = {
+                Column {
+                    Text(
+                        "Đang dùng: v$currentVersionName → Mới: v${release.versionName}",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = release.releaseNotes,
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (isDownloadingUpdate) {
+                        Spacer(modifier = Modifier.height(14.dp))
+                        LinearProgressIndicator(
+                            progress = downloadProgress / 100f,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            "Đang tải bản cập nhật: $downloadProgress%",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    if (updateDialogError != null) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = updateDialogError ?: "",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDownloadingUpdate,
+                    onClick = {
+                        val apkUrl = release.apkDownloadUrl
+                        if (apkUrl == null) {
+                            val browserIntent = Intent(Intent.ACTION_VIEW, Uri.parse(release.htmlUrl)).apply {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                            context.startActivity(browserIntent)
+                            availableRelease = null
+                            return@Button
+                        }
+
+                        isDownloadingUpdate = true
+                        downloadProgress = 0
+                        updateDialogError = null
+                        scope.launch {
+                            val downloadResult = UpdateChecker.downloadApk(
+                                context = context,
+                                downloadUrl = apkUrl,
+                                onProgress = { progress -> downloadProgress = progress }
+                            )
+                            isDownloadingUpdate = false
+                            downloadResult
+                                .onSuccess { apkFile ->
+                                    val launched = UpdateChecker.launchApkInstaller(context, apkFile)
+                                    if (!launched) {
+                                        Toast.makeText(
+                                            context,
+                                            "Hãy bật 'Cho phép cài đặt ứng dụng không rõ nguồn gốc' rồi bấm tải lại.",
+                                            Toast.LENGTH_LONG
+                                        ).show()
+                                    }
+                                    availableRelease = null
+                                }
+                                .onFailure { err ->
+                                    updateDialogError = err.localizedMessage ?: "Không thể tải file APK."
+                                }
+                        }
+                    }
+                ) {
+                    Text(if (release.apkDownloadUrl != null) "Tải & Cập nhật" else "Mở trang tải")
+                }
+            },
+            dismissButton = {
+                if (!isDownloadingUpdate) {
+                    TextButton(onClick = {
+                        availableRelease = null
+                        updateDialogError = null
+                    }) {
+                        Text("Để sau")
+                    }
+                }
+            }
+        )
+    }
+
     // === DIALOG CHỌN SỐ LẦN SAI PIN MỚI CHỤP ẢNH ===
     if (showThresholdDialog) {
         val options = listOf(
-            1 to "Sau 1 lần sai PIN (Khuyên dùng - Không chụp oan)",
+            0 to "Chụp ngay khi vừa chạm mở app (Mặc định)",
+            1 to "Sau 1 lần sai PIN (Không chụp oan chính chủ)",
             2 to "Sau 2 lần sai PIN (Tránh chụp khi lỡ bấm nhầm 1 lần)",
-            3 to "Sau 3 lần sai PIN (Kiên nhẫn hơn)",
-            0 to "Chụp ngay khi vừa chạm mở app (Tối đa, chụp cả chính chủ)"
+            3 to "Sau 3 lần sai PIN (Kiên nhẫn hơn)"
         )
         AlertDialog(
             onDismissRequest = { showThresholdDialog = false },

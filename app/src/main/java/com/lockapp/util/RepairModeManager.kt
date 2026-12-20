@@ -120,9 +120,9 @@ class RepairModeManager(private val context: Context) {
         return prefs.getBoolean(KEY_SCRAMBLE_PINPAD_ENABLED, false)
     }
 
-    /** Lấy số lần nhập sai PIN mới chụp ảnh (0: chụp ngay khi vừa mở app, 1: sau 1 lần sai, 2: sau 2 lần, 3: sau 3 lần. Mặc định: 1) */
+    /** Lấy số lần nhập sai PIN mới chụp ảnh (0: chụp ngay khi vừa mở app, 1: sau 1 lần sai, 2: sau 2 lần, 3: sau 3 lần. Mặc định: 0) */
     fun getCaptureThreshold(): Int {
-        return prefs.getInt(KEY_CAPTURE_WRONG_ATTEMPTS_THRESHOLD, 1)
+        return prefs.getInt(KEY_CAPTURE_WRONG_ATTEMPTS_THRESHOLD, 0)
     }
 
     /** Cài đặt số lần nhập sai PIN mới chụp ảnh */

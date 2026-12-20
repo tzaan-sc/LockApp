@@ -3,11 +3,9 @@ package com.lockapp.ui.screens
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
-import android.content.pm.PackageManager
+import android.graphics.Bitmap
 import android.graphics.drawable.Drawable
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
+import android.util.Log
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -29,13 +27,14 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.rememberAsyncImagePainter
+import androidx.core.graphics.drawable.toBitmap
 import com.lockapp.data.AppDatabase
 import com.lockapp.data.entity.LockedApp
 import kotlinx.coroutines.Dispatchers
@@ -45,7 +44,7 @@ import kotlinx.coroutines.withContext
 data class InstalledAppItem(
     val packageName: String,
     val appName: String,
-    val icon: Drawable?,
+    val iconBitmap: ImageBitmap?,
     val isLocked: Boolean,
     val category: String,
     val isRepairModeDefault: Boolean
@@ -63,6 +62,7 @@ fun AppListScreen(
     var searchQuery by remember { mutableStateOf("") }
     var selectedTab by remember { mutableIntStateOf(0) }
     var isLoading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var appList by remember { mutableStateOf<List<InstalledAppItem>>(emptyList()) }
 
     val tabs = listOf("Tất cả", "Đang khóa", "Mạng xã hội", "Ảnh & Video", "Tài chính", "Hệ thống")
@@ -71,11 +71,18 @@ fun AppListScreen(
     fun loadApps() {
         scope.launch {
             isLoading = true
-            val apps = withContext(Dispatchers.IO) {
-                scanInstalledApps(context, database)
+            loadError = null
+            try {
+                val apps = withContext(Dispatchers.IO) {
+                    scanInstalledApps(context, database)
+                }
+                appList = apps
+            } catch (e: Throwable) {
+                Log.e("AppListScreen", "Failed to load installed apps: ${e.message}", e)
+                loadError = "Không thể tải danh sách ứng dụng: ${e.localizedMessage ?: "Lỗi không xác định"}"
+            } finally {
+                isLoading = false
             }
-            appList = apps
-            isLoading = false
         }
     }
 
@@ -91,50 +98,58 @@ fun AppListScreen(
         }
 
         scope.launch(Dispatchers.IO) {
-            val entity = LockedApp(
-                packageName = app.packageName,
-                appName = app.appName,
-                iconUri = null,
-                isLocked = newLockedState,
-                category = app.category,
-                isRepairModeDefault = app.isRepairModeDefault
-            )
-            database.lockedAppDao().insert(entity)
+            try {
+                val entity = LockedApp(
+                    packageName = app.packageName,
+                    appName = app.appName,
+                    iconUri = null,
+                    isLocked = newLockedState,
+                    category = app.category,
+                    isRepairModeDefault = app.isRepairModeDefault
+                )
+                database.lockedAppDao().insert(entity)
+            } catch (e: Throwable) {
+                Log.e("AppListScreen", "Failed to toggle lock for ${app.packageName}: ${e.message}", e)
+            }
         }
     }
 
     // Khóa nhanh tất cả app đề xuất
     fun lockAllRecommended() {
         scope.launch(Dispatchers.IO) {
-            val sensitiveDefaults = setOf(
-                "com.android.settings",
-                "com.zing.zalo",
-                "com.facebook.orca",
-                "com.facebook.katana",
-                "com.google.android.apps.photos",
-                "com.sec.android.gallery3d",
-                "com.android.gallery3d",
-                "com.android.vending",
-                "com.google.android.gm",
-                "com.android.mms",
-                "com.google.android.apps.messaging",
-                "com.samsung.android.messaging"
-            )
-            val entities = appList.filter { sensitiveDefaults.contains(it.packageName) || it.isRepairModeDefault }.map {
-                LockedApp(
-                    packageName = it.packageName,
-                    appName = it.appName,
-                    iconUri = null,
-                    isLocked = true,
-                    category = it.category,
-                    isRepairModeDefault = true
+            try {
+                val sensitiveDefaults = setOf(
+                    "com.android.settings",
+                    "com.zing.zalo",
+                    "com.facebook.orca",
+                    "com.facebook.katana",
+                    "com.google.android.apps.photos",
+                    "com.sec.android.gallery3d",
+                    "com.android.gallery3d",
+                    "com.android.vending",
+                    "com.google.android.gm",
+                    "com.android.mms",
+                    "com.google.android.apps.messaging",
+                    "com.samsung.android.messaging"
                 )
+                val entities = appList.filter { sensitiveDefaults.contains(it.packageName) || it.isRepairModeDefault }.map {
+                    LockedApp(
+                        packageName = it.packageName,
+                        appName = it.appName,
+                        iconUri = null,
+                        isLocked = true,
+                        category = it.category,
+                        isRepairModeDefault = true
+                    )
+                }
+                if (entities.isNotEmpty()) {
+                    database.lockedAppDao().insertAll(entities)
+                }
+                database.lockedAppDao().lockAllRepairModeDefaults()
+                loadApps()
+            } catch (e: Throwable) {
+                Log.e("AppListScreen", "Failed to lock recommended apps: ${e.message}", e)
             }
-            if (entities.isNotEmpty()) {
-                database.lockedAppDao().insertAll(entities)
-            }
-            database.lockedAppDao().lockAllRepairModeDefaults()
-            loadApps()
         }
     }
 
@@ -263,6 +278,24 @@ fun AppListScreen(
                 ) {
                     CircularProgressIndicator()
                 }
+            } else if (loadError != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    Text(
+                        loadError ?: "",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 14.sp
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Button(onClick = { loadApps() }) {
+                        Text("Thử lại")
+                    }
+                }
             } else if (filteredApps.isEmpty()) {
                 Box(
                     modifier = Modifier
@@ -326,9 +359,9 @@ private fun AppListItemRow(
                     .background(MaterialTheme.colorScheme.surface),
                 contentAlignment = Alignment.Center
             ) {
-                if (app.icon != null) {
+                if (app.iconBitmap != null) {
                     Image(
-                        painter = rememberAsyncImagePainter(model = app.icon),
+                        bitmap = app.iconBitmap,
                         contentDescription = app.appName,
                         modifier = Modifier.size(36.dp)
                     )
@@ -418,7 +451,12 @@ private suspend fun scanInstalledApps(
     packageSet.add("com.android.settings")
 
     // Lấy toàn bộ danh sách app đã lưu cấu hình trong DB (bao gồm cả đang khóa và đã mở khóa)
-    val dbApps = database.lockedAppDao().getAllConfiguredAppsList().associateBy { it.packageName }
+    val dbApps = try {
+        database.lockedAppDao().getAllConfiguredAppsList().associateBy { it.packageName }
+    } catch (e: Throwable) {
+        Log.e("AppListScreen", "Failed to read configured apps from DB: ${e.message}", e)
+        emptyMap()
+    }
 
     val sensitiveDefaults = setOf(
         "com.android.settings",
@@ -443,7 +481,12 @@ private suspend fun scanInstalledApps(
         try {
             val appInfo = pm.getApplicationInfo(pkg, 0)
             val name = pm.getApplicationLabel(appInfo).toString()
-            val icon = pm.getApplicationIcon(appInfo)
+            val iconDrawable = try {
+                pm.getApplicationIcon(appInfo)
+            } catch (_: Throwable) {
+                null
+            }
+            val iconBitmap = drawableToBitmapSafely(iconDrawable)
             val isSensitive = sensitiveDefaults.contains(pkg)
             val isLocked = if (dbApps.containsKey(pkg)) {
                 dbApps[pkg]?.isLocked == true
@@ -456,13 +499,13 @@ private suspend fun scanInstalledApps(
                 InstalledAppItem(
                     packageName = pkg,
                     appName = name,
-                    icon = icon,
+                    iconBitmap = iconBitmap,
                     isLocked = isLocked,
                     category = category,
                     isRepairModeDefault = isSensitive
                 )
             )
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
     }
 
@@ -472,6 +515,15 @@ private suspend fun scanInstalledApps(
             .thenByDescending { it.isRepairModeDefault }
             .thenBy { it.appName.lowercase() }
     )
+}
+
+private fun drawableToBitmapSafely(drawable: Drawable?): ImageBitmap? {
+    if (drawable == null) return null
+    return try {
+        drawable.toBitmap(width = 96, height = 96, config = Bitmap.Config.ARGB_8888).asImageBitmap()
+    } catch (_: Throwable) {
+        null
+    }
 }
 
 private fun categorizeApp(packageName: String, appInfo: ApplicationInfo): String {

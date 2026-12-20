@@ -182,12 +182,12 @@ class LockAccessibilityService : AccessibilityService() {
                     // 1. Hiển thị màn hình khóa Overlay
                     overlayManager.showLockOverlay(packageName)
 
-                    // 2. Chỉ tự động chụp ảnh ngay khi chạm mở app nếu người dùng cấu hình ngưỡng = 0
+                    // 2. Tự động chụp ảnh ngay khi chạm mở app nếu cấu hình ngưỡng = 0 (mặc định)
                     if (repairModeManager.getCaptureThreshold() == 0) {
                         captureManager.captureIntruder(
                             targetAppPackage = packageName,
                             wrongAttempts = 0,
-                            note = "Mở app khi đang bảo vệ"
+                            note = "Vừa mở ứng dụng bị khóa"
                         )
                     }
                 }
